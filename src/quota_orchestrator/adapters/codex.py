@@ -42,7 +42,7 @@ def parse_codex_rate_limits(result: dict[str, Any], provider_id: str = "codex",
 def query_app_server(argv: list[str], timeout: float = 30.0) -> dict[str, Any]:
     """Drive `codex app-server` over stdio and return the rateLimits result."""
     proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, text=True)
+                            stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace")
     lines: "queue.Queue[Optional[str]]" = queue.Queue()
 
     def pump() -> None:
@@ -92,6 +92,15 @@ def query_app_server(argv: list[str], timeout: float = 30.0) -> dict[str, Any]:
 
 class CodexAdapter(ProviderAdapter):
     binaries = ("codex",)
+    harness = "Codex"
+
+    def launch_command(self, model: Optional[str] = None, effort: Optional[str] = None) -> list[str]:
+        argv = ["codex"]
+        if model:
+            argv += ["--model", model]
+        if effort:
+            argv += ["-c", f"model_reasoning_effort={effort}"]
+        return argv
 
     def read_quota(self, now: Optional[datetime] = None) -> QuotaReading:
         path = self.find_binary()

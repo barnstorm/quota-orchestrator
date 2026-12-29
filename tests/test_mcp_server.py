@@ -27,7 +27,7 @@ def rpc(method, params=None, id=1):
 
 
 def call(name, args=None):
-    resp = handle_message(rpc("tools/call", {"name": name, "arguments": args or {}}))
+    resp = handle_message(rpc("tools/call", {"name": name, "arguments": args or {}}), allow_run=True)
     result = resp["result"]
     return json.loads(result["content"][0]["text"]) if not result["isError"] else result
 
@@ -40,8 +40,8 @@ def test_initialize_and_notifications():
     assert handle_message(rpc("ping"))["result"] == {}
 
 
-def test_tools_list_has_five_tools():
-    tools = handle_message(rpc("tools/list"))["result"]["tools"]
+def test_tools_list_has_five_tools_when_running_is_allowed():
+    tools = handle_message(rpc("tools/list"), allow_run=True)["result"]["tools"]
     assert [t["name"] for t in tools] == ["qo_status", "qo_route", "qo_run", "qo_providers", "qo_set_manual_usage"]
     assert all("inputSchema" in t for t in tools)
 

@@ -59,8 +59,12 @@ def cooldown_penalty(last_used: Optional[datetime], settings: RoutingSettings, n
 
 def score_provider(provider: ProviderConfig, reading: QuotaReading, settings: RoutingSettings,
                    task: str, last_used: Optional[datetime] = None,
-                   now: Optional[datetime] = None) -> CandidateScore:
-    """Score one provider; ``eligible`` and ``reason`` explain the verdict."""
+                   now: Optional[datetime] = None,
+                   model_fit: Optional[dict[str, float]] = None) -> CandidateScore:
+    """Score one provider; ``eligible`` and ``reason`` explain the verdict.
+
+    ``model_fit`` replaces the provider's own task scores when the model is known.
+    """
     now = now or utcnow()
     cand = CandidateScore(provider_id=provider.id, kind=provider.kind, eligible=True,
                           notes=list(reading.notes))
@@ -90,7 +94,8 @@ def score_provider(provider: ProviderConfig, reading: QuotaReading, settings: Ro
 
     cand.remaining_percent = round(max(0.0, 100.0 - used), 2)
     cand.reset_proximity_bonus = round(reset_proximity_bonus(reading, settings, now), 2)
-    cand.task_fit_bonus = round(settings.fit_weight * task_fit_value(provider, task), 2)
+    fit = task_fit_value(provider, task) if model_fit is None else float(model_fit.get(task, 0.0))
+    cand.task_fit_bonus = round(settings.fit_weight * fit, 2)
     cand.cooldown_penalty = round(cooldown_penalty(last_used, settings, now), 2)
 
     if reading.status == "stale":

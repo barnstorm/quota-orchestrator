@@ -2,7 +2,8 @@
 
 Quota is read from the ``rate_limit_event`` emitted in stream-json output of a
 tiny probe request (``claude -p "Reply with OK" --model haiku``). The probe
-consumes a negligible amount of quota; results are cached for a few minutes.
+consumes a negligible amount of quota; results are cached for a few minutes. It
+loads no hooks, settings, MCP servers or tools and saves no session.
 """
 
 from __future__ import annotations
@@ -64,12 +65,22 @@ def parse_claude_stream(text: str, provider_id: str = "claude",
 
 class ClaudeAdapter(ProviderAdapter):
     binaries = ("claude",)
+    harness = "Claude Code"
+
+    def launch_command(self, model: Optional[str] = None, effort: Optional[str] = None) -> list[str]:
+        argv = ["claude"]
+        if model:
+            argv += ["--model", model]
+        if effort:
+            argv += ["--effort", effort]
+        return argv
 
     def read_quota(self, now: Optional[datetime] = None) -> QuotaReading:
         if not self.find_binary():
             return self.missing_reading("`claude` not found on PATH")
         argv = [self.find_binary() or "claude", "-p", "Reply with OK", "--model", PROBE_MODEL,
-                "--output-format", "stream-json", "--verbose"]
+                "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+                "--strict-mcp-config", "--setting-sources", "", "--tools", ""]
         proc = base.run_process(argv, timeout=90)
         reading = parse_claude_stream(proc.stdout, self.id, now)
         if reading.status != "ok" and proc.returncode != 0:

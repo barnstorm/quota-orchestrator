@@ -1,4 +1,5 @@
 import json
+import os
 
 import pytest
 
@@ -140,7 +141,9 @@ def test_doctor(capsys, no_binaries):
     (config_path().parent / ".env").chmod(0o644)
     code, out = qo("doctor", "--json", capsys=capsys)
     checks = {c["check"]: c for c in json.loads(out.out)}
-    assert code == 0 and checks["env_file"]["status"] == "warn"
+    assert code == 0
+    if os.name == "posix":  # Windows has no group/other permission bits to warn about
+        assert checks["env_file"]["status"] == "warn"
     assert checks["env:OPENAI_API_KEY"]["status"] == "warn" and "copilot_sdk" in checks
     assert qo("doctor", capsys=capsys)[0] == 0
 

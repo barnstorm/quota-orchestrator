@@ -177,6 +177,9 @@ class CandidateScore:
     tightest_window: Optional[str] = None
     resets_at: Optional[str] = None
     notes: list[str] = field(default_factory=list)
+    model: Optional[str] = None
+    effort: Optional[str] = None
+    hint: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -197,6 +200,11 @@ class RouteDecision:
     explanation: str = ""
     resume_at: Optional[str] = None
     warnings: list[str] = field(default_factory=list)
+    size: Optional[str] = None
+    effort: Optional[str] = None
+    harness: Optional[str] = None
+    launch: list[str] = field(default_factory=list)
+    hint: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)

@@ -44,7 +44,7 @@ def run_process(argv: list[str], timeout: float = 60.0, input_text: Optional[str
     """Run a command without a shell. Never raises on timeout/missing binary."""
     try:
         stdin = {"input": input_text} if input_text is not None else {"stdin": subprocess.DEVNULL}
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+        proc = subprocess.run(argv, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout,
                               cwd=cwd, check=False, **stdin)
     except subprocess.TimeoutExpired:
         return ProcResult(124, "", f"timed out after {timeout:g}s")
@@ -129,6 +129,8 @@ class ProviderAdapter(abc.ABC):
 
     #: executable names probed by the default ``detect``
     binaries: tuple[str, ...] = ()
+    #: the app a person opens to use this plan, when it has one
+    harness: Optional[str] = None
 
     def __init__(self, config: ProviderConfig, ledger: Optional[Ledger] = None,
                  store: Optional[ManualUsageStore] = None) -> None:
@@ -171,6 +173,10 @@ class ProviderAdapter(abc.ABC):
     def build_command(self, prompt: str, model: Optional[str] = None,
                       workdir: Optional[str] = None) -> Optional[list[str]]:
         """Return argv used to run a prompt, or None for non-CLI providers."""
+
+    def launch_command(self, model: Optional[str] = None, effort: Optional[str] = None) -> list[str]:
+        """Command that opens the harness on this model, without a prompt. Empty when not known."""
+        return []
 
     def describe_run(self, prompt: str, model: Optional[str], workdir: Optional[str]) -> list[str]:
         """Human-safe description of what would run (for --dry-run)."""

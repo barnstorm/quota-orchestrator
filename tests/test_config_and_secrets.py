@@ -107,6 +107,9 @@ def test_dotenv_loading_and_permissions(monkeypatch):
     assert names == ["TEST_API_KEY"]
     assert os.environ["TEST_API_KEY"] == "abc123" and os.environ["OTHER_QO_VAR"] == "preset"
     monkeypatch.delenv("TEST_API_KEY")
+    if os.name != "posix":  # Windows has no group/other permission bits to warn about
+        assert secrets.env_file_permission_warning(env) is None
+        return
     os.chmod(env, 0o644)
     assert "chmod 600" in secrets.env_file_permission_warning(env)
     os.chmod(env, 0o600)

@@ -14,11 +14,34 @@ inside a monthly budget you set.
 - **Agent-ready**: a zero-dependency MCP server (`qo mcp`) and a drop-in [`SKILL.md`](SKILL.md).
 - **Safe by design**: config holds env var *names* only; secrets are scanned out of config and output.
 
+## About this fork
+
+A fork of [refikb/quota-orchestrator](https://github.com/refikb/quota-orchestrator) for choosing between
+flat-rate plans. It adds:
+
+- **Sizes.** `sizes:` sets the model and effort each plan uses for `small`, `medium` and `large` work.
+  `qo route --size medium --task coding` picks among them by quota left and returns the harness and launch command.
+- **Model hints.** `models:` holds a `hint` and optional 0-10 `fit` scores per model. `fit` replaces the built-in provider scores.
+- **z.ai GLM Coding Plan** (`type: zai`): live 5-hour and weekly quota, used through Pi. Recommend only.
+- **Recommend only by default.** The MCP server hides and refuses `qo_run` unless started with `qo mcp --allow-run`.
+- **Visible workers.** `qo spawn "<task>" --size medium --task coding` picks a plan, then opens a normal interactive
+  session on it in a named Herdr tab, without taking focus. `--preview` only shows the pick. Agents get
+  `qo_spawn` when the server runs as `qo mcp --allow-spawn`. `routing.max_spawns_per_hour` (default 12) stops runaways.
+- **A lighter Claude quota check** that loads no hooks, settings, MCP servers or tools, and UTF-8 output on Windows.
+
+```yaml
+sizes:
+  small: ["zai:glm-5.3-flash", "codex:gpt-6-luna@high"]     # id:model or id:model@effort
+  large: ["claude:opus@high"]
+models:
+  "claude:opus": {hint: "Long-running agentic coding", fit: {coding: 8}}
+```
+
 ## Install
 
 ```bash
-pipx install git+https://github.com/refikb/quota-orchestrator      # or
-uv tool install git+https://github.com/refikb/quota-orchestrator   # or, from a checkout:
+pipx install git+https://github.com/barnstorm/quota-orchestrator   # or
+uv tool install git+https://github.com/barnstorm/quota-orchestrator   # or, from a checkout:
 pip install -e ".[dev]"
 ```
 
@@ -126,7 +149,7 @@ Rules:
 ## MCP server
 
 `qo mcp` speaks MCP over stdio (JSON-RPC 2.0, protocol `2024-11-05`) with no extra dependencies.
-Tools: `qo_status`, `qo_route`, `qo_run`, `qo_providers`, `qo_set_manual_usage`.
+Tools: `qo_status`, `qo_route`, `qo_providers`, `qo_set_manual_usage`, and `qo_run` with `--allow-run`.
 
 ```json
 {

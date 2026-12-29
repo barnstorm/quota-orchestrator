@@ -15,6 +15,7 @@ from .cursor import CursorAdapter
 from .custom_cli import CustomCliAdapter
 from .gemini import GeminiAdapter
 from .opencode import OpenCodeAdapter
+from .zai import ZaiAdapter
 
 REGISTRY: dict[str, type[ProviderAdapter]] = {
     "claude": ClaudeAdapter,
@@ -23,6 +24,7 @@ REGISTRY: dict[str, type[ProviderAdapter]] = {
     "opencode": OpenCodeAdapter,
     "copilot": CopilotAdapter,
     "cursor": CursorAdapter,
+    "zai": ZaiAdapter,
     "custom_cli": CustomCliAdapter,
     **{name: ApiAdapter for name in API_DEFAULTS},
 }

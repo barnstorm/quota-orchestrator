@@ -86,17 +86,20 @@ def model_for(config: Config, provider: ProviderConfig, task: str) -> Optional[s
 
 def route(config: Config, readings: dict[str, QuotaReading], ledger: Optional[Ledger] = None,
           task: str = "general", exclude: Optional[Iterable[str]] = None,
-          only: Optional[Iterable[str]] = None, now: Optional[datetime] = None) -> RouteDecision:
+          only: Optional[Iterable[str]] = None, now: Optional[datetime] = None,
+          size: Optional[str] = None) -> RouteDecision:
     """Pick a provider.
 
     The user's ``priorities`` for the task come first, in their order. Any other
     provider follows automatically (subscriptions, then local, then API overflow),
-    except for image/video, which only ever use listed providers.
+    except for image/video, which only ever use listed providers. With a ``size``, only
+    the providers listed for that size are used, on the model and effort set there.
     """
     now = now or utcnow()
     ledger = ledger or Ledger()
     if task not in TASKS:
         raise ValueError(f"task must be one of {', '.join(TASKS)}")
+    size_models = config.size_models(size) if size else {}
     exclude_set = set(split_ids(exclude))
     only_set = set(split_ids(only))
     last_used = ledger.last_used_map()
@@ -111,7 +114,16 @@ def route(config: Config, readings: dict[str, QuotaReading], ledger: Optional[Le
             continue
         by_id[p.id] = p
         reading = readings.get(p.id) or QuotaReading(p.id, "unknown", notes=["No reading available."])
-        cands.append(score_provider(p, reading, settings, task, last_used.get(p.id), now))
+        model, effort = size_models.get(p.id, (None, None))
+        info = config.models.get(f"{p.id}:{model}", {}) if model else {}
+        cand = score_provider(p, reading, settings, task, last_used.get(p.id), now, info.get("fit"))
+        cand.model, cand.effort, cand.hint = model, effort, info.get("hint")
+        cands.append(cand)
+
+    if size:
+        for c in cands:
+            if c.provider_id not in size_models:
+                c.eligible, c.reason = False, "not_listed"
 
     listed = config.priority(task)
     rank = {pid: i for i, pid in enumerate(listed)}
@@ -136,7 +148,7 @@ def route(config: Config, readings: dict[str, QuotaReading], ledger: Optional[Le
     ranked = preferred + non_api + (api_ok if allow_api else [])
 
     warnings = [f"{c.provider_id}: {n}" for c in cands for n in c.notes if "stale" in n.lower()]
-    decision = RouteDecision(action="pause", task=task, candidates=cands, warnings=warnings)
+    decision = RouteDecision(action="pause", task=task, candidates=cands, warnings=warnings, size=size)
 
     if not ranked:
         usable = [c for c in cands if c.reason not in ("not_listed", "no_media")]
@@ -162,7 +174,13 @@ def route(config: Config, readings: dict[str, QuotaReading], ledger: Optional[Le
     decision.provider_id = top.provider_id
     decision.kind = top.kind
     decision.score = top.score
-    decision.model = model_for(config, provider, task)
+    if size:
+        decision.model, decision.effort, decision.hint = top.model, top.effort, top.hint
+    else:
+        decision.model = model_for(config, provider, task)
+    adapter = build_adapter(provider, ledger=ledger)
+    decision.harness = adapter.harness
+    decision.launch = adapter.launch_command(decision.model, decision.effort)
     decision.fallbacks = [c.provider_id for c in ranked[1:]]
     if preferred:
         order = list(rank)

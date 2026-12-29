@@ -10,7 +10,7 @@ from typing import Any, Optional, Sequence
 
 from . import __version__
 from .adapters import REGISTRY, build_adapter
-from .config import (KIND_BY_TYPE, KINDS, TASKS, Config, ConfigError, SecretInConfigError, config_dir,
+from .config import (KIND_BY_TYPE, KINDS, SIZES, TASKS, Config, ConfigError, SecretInConfigError, config_dir,
                      config_path, load_config, load_dotenv, save_config, state_dir)
 from .ledger import Ledger, ManualUsageStore
 from .onboarding import format_priorities, resolve_names, run_wizard
@@ -18,6 +18,7 @@ from .models import ProviderConfig
 from .router import collect_readings, route, status_report
 from .runner import run_task
 from .secrets import env_file_permission_warning, redact
+from .spawn import SpawnError, spawn
 
 CLI_TYPES = ["claude", "codex", "gemini", "opencode", "copilot", "cursor"]
 
@@ -203,7 +204,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 def cmd_route(args: argparse.Namespace) -> int:
     cfg = _load_or_exit()
     readings = collect_readings(cfg, fresh=args.fresh)
-    decision = route(cfg, readings, Ledger(), args.task, args.exclude, args.only)
+    decision = route(cfg, readings, Ledger(), args.task, args.exclude, args.only, size=args.size)
     if args.json:
         _print_json(decision.to_dict())
         return 0 if decision.action == "run" else 3
@@ -211,11 +212,35 @@ def cmd_route(args: argparse.Namespace) -> int:
     if decision.action == "run":
         print(f"-> provider={decision.provider_id} model={decision.model or '(default)'} "
               f"fallbacks={','.join(decision.fallbacks) or '-'}")
+        if decision.launch:
+            print(f"   open {decision.harness}: {' '.join(decision.launch)}")
+        if decision.hint:
+            print(f"   good for: {decision.hint}")
     for c in decision.candidates:
         print(f"   {c.provider_id:<14} {'eligible' if c.eligible else 'skipped ':<9} reason={c.reason:<16} score={c.score}")
     for w in decision.warnings:
         print(f"   warning: {w}")
     return 0 if decision.action == "run" else 3
+
+
+# --- spawn ----------------------------------------------------------------
+
+def cmd_spawn(args: argparse.Namespace) -> int:
+    text = sys.stdin.read() if args.prompt == "-" else args.prompt
+    try:
+        result = spawn(_load_or_exit(), text, size=args.size, task=args.task, folder=args.folder, name=args.name,
+                       role=args.role, only=args.only, preview=args.preview, fresh=args.fresh)
+    except SpawnError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        _print_json(result)
+    else:
+        if result["provider_id"]:
+            print(f"{result['harness']}, {result['model']}"
+                  + (f", {result['effort']} effort" if result["effort"] else ""))
+        print(result["message"])
+    return 0 if result["opened"] or (args.preview and result["provider_id"]) else 3
 
 
 # --- run ------------------------------------------------------------------
@@ -312,7 +337,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 def cmd_mcp(args: argparse.Namespace) -> int:
     from .mcp_server import serve
-    serve()
+    serve(allow_run=args.allow_run, allow_spawn=args.allow_spawn)
     return 0
 
 
@@ -375,9 +400,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--task", choices=TASKS, default="general")
     p.add_argument("--json", action="store_true")
     p.add_argument("--fresh", action="store_true")
+    p.add_argument("--size", choices=SIZES, help="how big the work is; uses the models set under `sizes:`")
     p.add_argument("--exclude", action="append", help="provider id(s), comma-separated or repeated")
     p.add_argument("--only", action="append", help="restrict to provider id(s)")
     p.set_defaults(func=cmd_route)
+
+    p = sub.add_parser("spawn", help="pick a plan, then open a visible worker on it in Herdr")
+    p.add_argument("prompt", help="the whole task, or - to read it from stdin")
+    p.add_argument("--size", choices=SIZES, required=True)
+    p.add_argument("--task", choices=TASKS, default="general")
+    p.add_argument("--folder", default=".", help="project folder (default: this one)")
+    p.add_argument("--name", help="tab name (default: from the task)")
+    p.add_argument("--role", help="Ernestine bus role for the worker to join as")
+    p.add_argument("--only", action="append", help="restrict to provider id(s)")
+    p.add_argument("--preview", action="store_true", help="show the pick without opening anything")
+    p.add_argument("--fresh", action="store_true", help="bypass the quota cache")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_spawn)
 
     p = sub.add_parser("run", help="route and execute a prompt")
     p.add_argument("--task", choices=TASKS, default="general")
@@ -392,7 +431,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--fresh", action="store_true")
     p.set_defaults(func=cmd_run)
 
-    p = sub.add_parser("mcp", help="start the stdio MCP server")
+    p = sub.add_parser("mcp", help="start the stdio MCP server (recommendations only)")
+    p.add_argument("--allow-run", action="store_true", help="also let agents run prompts through qo_run")
+    p.add_argument("--allow-spawn", action="store_true", help="also let agents open workers in Herdr through qo_spawn")
     p.set_defaults(func=cmd_mcp)
 
     p = sub.add_parser("doctor", help="diagnose configuration and providers")

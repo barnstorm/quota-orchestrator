@@ -16,6 +16,7 @@ KINDS = ("subscription", "local", "api")
 TASKS = ("coding", "writing", "research", "reasoning", "general", "image", "video")
 # qo never guesses which tool can make media: these run only on providers the user lists.
 MEDIA_TASKS = ("image", "video")
+SIZES = ("small", "medium", "large")
 ON_ALL_LOW = ("overflow_to_api", "pause")
 CONFIG_VERSION = 1
 
@@ -58,6 +59,7 @@ class RoutingSettings:
     stale_penalty: float = 20.0
     stale_policy: str = "penalize"  # penalize | skip
     cache_ttl_seconds: float = 300.0
+    max_spawns_per_hour: int = 12
 
     def validate(self) -> None:
         for kind in self.order:
@@ -78,6 +80,22 @@ class Config:
     version: int = CONFIG_VERSION
     # task -> provider ids in the user's order, each optionally "id:model"
     priorities: dict[str, list[str]] = field(default_factory=dict)
+    # size -> "id:model" or "id:model@effort", the model each plan uses for work of that size
+    sizes: dict[str, list[str]] = field(default_factory=dict)
+
+    # "id:model" -> {"hint": what it is good for, "fit": {task: 0-10}}
+    models: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def size_models(self, size: str) -> dict[str, tuple[str, Optional[str]]]:
+        """Providers listed for ``size``, mapped to (model, effort)."""
+        if size not in self.sizes:
+            raise ConfigError(f"no models are set for size '{size}'. Add it under `sizes:` in {config_path()}.")
+        out: dict[str, tuple[str, Optional[str]]] = {}
+        for entry in self.sizes[size]:
+            pid, _, rest = entry.partition(":")
+            model, _, effort = rest.partition("@")
+            out[pid] = (model, effort or None)
+        return out
 
     def priority(self, task: str) -> dict[str, Optional[str]]:
         """Listed providers for ``task`` in order, mapped to the model to use (or None)."""
@@ -104,6 +122,10 @@ class Config:
         data: dict[str, Any] = {"version": self.version, "routing": routing}
         if self.priorities:
             data["priorities"] = {task: list(entries) for task, entries in self.priorities.items()}
+        if self.sizes:
+            data["sizes"] = {size: list(entries) for size, entries in self.sizes.items()}
+        if self.models:
+            data["models"] = {name: dict(info) for name, info in self.models.items()}
         data["providers"] = [p.to_dict() for p in self.providers]
         return data
 
@@ -128,6 +150,44 @@ class Config:
                     raise ConfigError(f"provider '{p.id}': unknown task category '{task}'")
         for task, entries in self.priorities.items():
             self.validate_priority(task, entries)
+        for size, entries in self.sizes.items():
+            self.validate_size(size, entries)
+        for name, info in self.models.items():
+            self.validate_model(name, info)
+
+    def validate_model(self, name: str, info: Any) -> None:
+        pid, _, model = str(name).partition(":")
+        if self.get(pid) is None:
+            raise ConfigError(f"models: unknown provider '{pid}' in '{name}'")
+        if not model or not isinstance(info, dict):
+            raise ConfigError(f"models: '{name}' must be id:model with a hint and/or fit")
+        unknown = sorted(set(info) - {"hint", "fit"})
+        if unknown:
+            raise ConfigError(f"models.{name}: unknown keys {unknown}")
+        fit = info.get("fit", {})
+        if not isinstance(fit, dict):
+            raise ConfigError(f"models.{name}.fit must map a task to a score from 0 to 10")
+        for task, score in fit.items():
+            if task not in TASKS:
+                raise ConfigError(f"models.{name}.fit: unknown task category '{task}'")
+            if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 10:
+                raise ConfigError(f"models.{name}.fit.{task} must be a score from 0 to 10")
+
+    def validate_size(self, size: str, entries: Any) -> None:
+        if size not in SIZES:
+            raise ConfigError(f"sizes: unknown size '{size}'. Use {', '.join(SIZES)}.")
+        if not isinstance(entries, list) or not all(isinstance(e, str) for e in entries):
+            raise ConfigError(f"sizes.{size} must be a list of id:model or id:model@effort")
+        seen: set[str] = set()
+        for entry in entries:
+            pid, _, rest = entry.partition(":")
+            if self.get(pid) is None:
+                raise ConfigError(f"sizes.{size}: unknown provider '{pid}'")
+            if not rest.partition("@")[0]:
+                raise ConfigError(f"sizes.{size}: '{entry}' needs a model, as in {pid}:model")
+            if pid in seen:
+                raise ConfigError(f"sizes.{size}: provider '{pid}' is listed twice")
+            seen.add(pid)
 
     def validate_priority(self, task: str, entries: Any) -> None:
         if task not in TASKS:
@@ -174,7 +234,13 @@ def config_from_dict(data: dict[str, Any]) -> Config:
         routing=RoutingSettings(**routing_raw),
         version=int(data.get("version", CONFIG_VERSION)),
         priorities=data.get("priorities") or {},
+        sizes=data.get("sizes") or {},
+        models=data.get("models") or {},
     )
+    if not isinstance(cfg.sizes, dict):
+        raise ConfigError("sizes must be a mapping of size to a list of id:model@effort")
+    if not isinstance(cfg.models, dict):
+        raise ConfigError("models must be a mapping of id:model to a hint and/or fit")
     if not isinstance(cfg.priorities, dict):
         raise ConfigError("priorities must be a mapping of task to a list of providers")
     cfg.validate()
@@ -213,6 +279,7 @@ KIND_BY_TYPE = {
     "opencode": "subscription",
     "copilot": "subscription",
     "cursor": "subscription",
+    "zai": "subscription",
     "custom_cli": "subscription",
     "ollama": "local",
     "openai": "api",
